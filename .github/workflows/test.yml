@@ -1,4 +1,4 @@
-name: Evaluacion Biblioteca Gamer Node
+name: Evaluacion Biblioteca Gamer
 
 on: [push]
 
@@ -9,76 +9,56 @@ jobs:
       - name: 1. Checkout
         uses: actions/checkout@v4
 
-      - name: 2. Validar archivos y calcular puntaje
-        id: checks
+      - name: 2. Ejecutar evaluacion y generar tabla
         run: |
-          echo "## Resumen de Evaluacion" >> $GITHUB_STEP_SUMMARY
           SCORE=0
-          TOTAL=100
+          ROWS=""
 
-          check_item() {
+          add_row() {
             local LABEL="$1"
             local PTS="$2"
+            local MAX="$3"
+            local ICON="$4"
+            ROWS+="\n| $ICON | $LABEL | $PTS / $MAX |"
+          }
+
+          run_test() {
+            local LABEL="$1"
+            local MAX="$2"
             shift 2
             if "$@" > /dev/null 2>&1; then
-              echo "- OK | $LABEL (+$PTS pts)" >> $GITHUB_STEP_SUMMARY
-              echo "OK: $LABEL (+$PTS pts)"
-              SCORE=$((SCORE + PTS))
+              SCORE=$((SCORE + MAX))
+              add_row "$LABEL" "$MAX" "$MAX" "✅"
+              echo "OK: $LABEL ($MAX/$MAX)"
             else
-              echo "- FALLA | $LABEL (0/$PTS pts)" >> $GITHUB_STEP_SUMMARY
-              echo "::error::$LABEL fallo"
+              add_row "$LABEL" "0" "$MAX" "❌"
+              echo "::error::FALLA: $LABEL (0/$MAX)"
             fi
           }
 
-          check_item "Existe docker-compose.yml" 5 test -f docker-compose.yml
-          check_item "Existe app/Dockerfile" 5 test -f app/Dockerfile
-          check_item "Existe app/index.js" 5 test -f app/index.js
-          check_item "Existe db/schema.sql" 5 test -f db/schema.sql
+          # 1. Estructura del proyecto (5 pts)
+          run_test "1. Estructura del proyecto" 5 bash -c '
+            test -f docker-compose.yml &&
+            test -f app/Dockerfile &&
+            test -f app/index.js &&
+            test -f db/schema.sql
+          '
 
-          echo "score=$SCORE" >> $GITHUB_OUTPUT
-          echo "total=$TOTAL" >> $GITHUB_OUTPUT
+          # 2. Construccion de la imagen (10 pts)
+          run_test "2. Construcción de la imagen" 10 docker compose build
 
-      - name: 3. Levantamiento Docker Compose
-        id: up
-        continue-on-error: true
-        run: docker compose up -d --build --wait
+          # 3. Levantamiento de la solucion (15 pts)
+          run_test "3. Levantamiento de la solución" 15 docker compose up -d --wait
 
-      - name: 4. Evaluar Web, BD y Persistencia
-        run: |
-          SCORE=${{ steps.checks.outputs.score }}
-          TOTAL=${{ steps.checks.outputs.total }}
-
-          check_item() {
-            local LABEL="$1"
-            local PTS="$2"
-            shift 2
-            if "$@" > /dev/null 2>&1; then
-              echo "- OK | $LABEL (+$PTS pts)" >> $GITHUB_STEP_SUMMARY
-              echo "OK: $LABEL (+$PTS pts)"
-              SCORE=$((SCORE + PTS))
-            else
-              echo "- FALLA | $LABEL (0/$PTS pts)" >> $GITHUB_STEP_SUMMARY
-              echo "::error::$LABEL fallo"
-            fi
-          }
-
-          if [ "${{ steps.up.outcome }}" == "success" ]; then
-            echo "- OK | Levantamiento docker compose up (+20 pts)" >> $GITHUB_STEP_SUMMARY
-            SCORE=$((SCORE + 20))
-          else
-            echo "- FALLA | Levantamiento docker compose up (0/20 pts)" >> $GITHUB_STEP_SUMMARY
-            echo "::error::Fallo docker compose up"
-          fi
-
-          # 4. Web + 4 juegos iniciales (15 pts)
-          check_item "Web responde en :8085 con 4 juegos y Hollow Knight" 15 bash -c '
+          # 4. Web + 4 registros iniciales (10 pts)
+          run_test "4. Web + 4 registros iniciales" 10 bash -c '
             HTML=$(curl -fs http://localhost:8085)
             echo "$HTML" | grep -q "<strong id=\"total\">4</strong>" &&
             echo "$HTML" | grep -q "Hollow Knight"
           '
 
-          # 5. Insertar 2 juegos en BD (15 pts)
-          check_item "Insertar Celeste y Hades en motor_bd" 15 bash -c '
+          # 5. Insercion de 2 registros por consola (10 pts)
+          run_test "5. Inserción de 2 registros por consola" 10 bash -c '
             docker compose exec -T motor_bd mariadb -uroot -padmin123 gamer_db -e "
               INSERT INTO juegos (titulo, horas, consola_id) VALUES
               (\"Celeste\", 25, 1),
@@ -86,28 +66,40 @@ jobs:
             "
           '
 
-          # 6. Comprobar 6 juegos (10 pts)
-          check_item "Web muestra 6 juegos tras insertar" 10 bash -c '
+          # 6. Comprobacion de 6 registros (10 pts)
+          run_test "6. Comprobación de 6 registros" 10 bash -c '
             curl -fs http://localhost:8085 | grep -q "<strong id=\"total\">6</strong>"
           '
 
-          # 7. Persistencia sin borrar volumen (10 pts)
-          check_item "Persistencia tras down + up (mantiene 6)" 10 bash -c '
-            docker compose down &&
+          # 7. Eliminar contenedores conservando el volumen (10 pts)
+          run_test "7. Eliminar contenedores conservando el volumen" 10 docker compose down
+
+          # 8. Persistencia despues de recrear (15 pts)
+          run_test "8. Persistencia después de recrear" 15 bash -c '
             docker compose up -d --wait &&
             curl -fs http://localhost:8085 | grep -q "<strong id=\"total\">6</strong>"
           '
 
-          # 8. Reinicializacion borrando volumen (10 pts)
-          check_item "Reinicio limpio tras down -v + up (vuelve a 4)" 10 bash -c '
-            docker compose down -v &&
+          # 9. Eliminacion del volumen (5 pts)
+          run_test "9. Eliminación del volumen" 5 docker compose down -v
+
+          # 10. Reinicializacion desde schema.sql (10 pts)
+          run_test "10. Reinicialización desde schema.sql" 10 bash -c '
             docker compose up -d --wait &&
             curl -fs http://localhost:8085 | grep -q "<strong id=\"total\">4</strong>"
           '
 
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Puntaje Final: **$SCORE / $TOTAL pts**" >> $GITHUB_STEP_SUMMARY
+          # Generar tabla en Summary
+          {
+            echo "## Resultado de la revisión - Práctica Examen"
+            echo ""
+            echo "| Estado | Prueba | Puntos |"
+            echo "| :---: | :--- | :---: |"
+            printf "%b\n" "$ROWS"
+            echo ""
+            echo "### Puntaje total: $SCORE / 100"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$SCORE" -lt "$TOTAL" ]; then
+          if [ "$SCORE" -lt 100 ]; then
             exit 1
           fi
