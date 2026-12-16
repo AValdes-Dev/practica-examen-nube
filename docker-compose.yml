@@ -8,12 +8,13 @@ services:
       DB_USER: usuario_app
       DB_PASS: user123
       DB_NAME: gamer_db
+
     depends_on:
       motor_bd:
-        condition: service_healty
+        condition: service_healthy
     networks:
       - red_backend
-    healtcheck:
+    healthcheck:
       test: ["CMD-SHELL", "wget -q0- http://127.0.0.1:4000>/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
@@ -31,7 +32,7 @@ services:
       - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     networks:
       - red_backend
-    healtcheck:
+    healthcheck:
       test: ["CMD", "healtcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
       timeout: 3s
